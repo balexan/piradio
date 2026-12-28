@@ -78,11 +78,10 @@ piradio.on("pause", (e) => {
 
 piradio.on("playpause", () => {
     if (state.paused) {
-        if (state.type === "radio") {
-            piradio.emit("play", { type: "radio", station: state.station === -1 ? 0 : state.station });
-        } else {
-            piradio.emit("resume", { source: state.type });
-        }
+        // From paused, the toggle always starts internet radio (not whatever
+        // source was paused) — e.g. pausing Spotify then pressing again plays
+        // the radio, not Spotify.
+        piradio.emit("play", { type: "radio", station: state.station === -1 ? 0 : state.station });
     } else {
         piradio.emit("pause", { source: state.type });
     }

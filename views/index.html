@@ -159,7 +159,9 @@ padding: 10px;
 <script src="/socket.io/socket.io.js"></script>
 <script>
 let socket;
-let updating = false; // Flag to prevent circular updates
+let sliding = false;      // true while the user drags the volume slider
+let slideTimer;
+let lastSent = 0;
 
 const SOURCE_LABELS = { radio: 'Internet Radio', file: 'Tango', airplay: 'AirPlay', spotify: 'Spotify' };
 
@@ -181,11 +183,11 @@ function updateStatus(status) {
   document.getElementById('status-song').textContent = status.song || 'N/A';
   document.getElementById('status-ampon').textContent = status.ampon ? 'On' : 'Off';
 
-  // Volume slider reflects PipeWire master volume (any source)
+  // Volume slider reflects PipeWire master volume (any source), but NOT while
+  // the user is actively sliding (otherwise the echoed server value fights the
+  // drag). `sliding` is cleared shortly after the last input (see listener).
   const volumeSlider = document.getElementById('myRange');
-  updating = true;
-  volumeSlider.value = status.volume;
-  updating = false;
+  if (!sliding) volumeSlider.value = status.volume;
 
   // Play/Stop button appearance
   const pauseButton = document.getElementById('pauseButton');
@@ -216,6 +218,20 @@ document.addEventListener("DOMContentLoaded", function() {
   socket.on('connect', () => console.log('Connected to server'));
   socket.on('status', (status) => { console.log('Status update:', status); updateStatus(status); });
   socket.on('disconnect', () => console.log('Disconnected from server'));
+
+  // Volume slider: throttle outgoing /vol while dragging, and hold off incoming
+  // status writes until shortly after the last input so the thumb never jumps.
+  const volSlider = document.getElementById('myRange');
+  volSlider.addEventListener('input', function() {
+    sliding = true;
+    clearTimeout(slideTimer);
+    const now = Date.now();
+    if (now - lastSent > 100) { lastSent = now; fetch('/vol/' + volSlider.value); }
+    slideTimer = setTimeout(function() {
+      fetch('/vol/' + volSlider.value);   // send the final value
+      sliding = false;                    // resume accepting server updates
+    }, 400);
+  });
 
   // Tango (local file) browser
   fetch("/tango")
@@ -271,7 +287,7 @@ document.addEventListener("DOMContentLoaded", function() {
     <button id="ampOn" class="amp-button" onclick="fetch('/on')">Amp on/off</button>
     <button id="ampOff" class="amp-button" onclick="fetch('/off')">OFF</button>
       <div class="s2">
-     <input type="range" min="1" max="100" value="50" class="s" id="myRange" oninput="if(!updating) fetch('/vol/'+this.value)"></input>
+     <input type="range" min="1" max="100" value="50" class="s" id="myRange"></input>
 </div>
     <button id="radio0" class="radio-button" onclick="fetch('/0')"><img width="120px" src="rrm.png" onclick="fetch('/0')"></button>
     <button id="radio1" class="radio-button" onclick="fetch('/1')"><img width="120px" src="atr.png" onclick="fetch('/1')"></button>
