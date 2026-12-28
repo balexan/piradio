@@ -4,20 +4,11 @@
 // / run_this_after_exiting_active_state), which publish play/stop to an MQTT
 // topic (see setup-pi.sh step 7). This matches improvements.md §9 (shell →
 // Node over the existing MQTT broker). No track metadata is available.
-import mqtt from "mqtt";
-import { piradio, state } from "./piradio.js";
+import { piradio } from "./piradio.js";
 import { config } from "./config.js";
+import { onTopic } from "./mqtt.js";
 
-const client = mqtt.connect(config.mqttUrl);
-
-client.on("connect", () => {
-    client.subscribe(config.airplayTopic, (err) => {
-        if (err) state.errors.push("airplay: " + err);
-    });
-});
-
-client.on("message", (topic, message) => {
-    if (topic !== config.airplayTopic) return;
+onTopic(config.airplayTopic, (message) => {
     const msg = message.toString().trim();
     if (msg === "play") {
         piradio.emit("play", { type: "airplay" });

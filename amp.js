@@ -2,24 +2,17 @@
 // The amp is a Zigbee smart plug switched over MQTT. It turns on whenever any
 // source starts playing and off after a configurable period of inactivity.
 // Duplicate commands are suppressed so the plug is not needlessly cycled.
-import mqtt from "mqtt";
 import { piradio, state } from "./piradio.js";
 import { config } from "./config.js";
+import { client, onTopic } from "./mqtt.js";
 
-const client = mqtt.connect(config.mqttUrl);
 const OFF_MS = config.ampOffMinutes * 60 * 1000;
 
 let desired = null;      // last state we published: true/false/null(unknown)
 let offTimer = null;
 
-client.on("connect", () => {
-    // Learn the current plug state so we don't fight it.
-    client.subscribe(config.ampSetTopic.replace(/\/set$/, ""), (err) => {
-        if (err) state.errors.push("amp: " + err);
-    });
-});
-
-client.on("message", (topic, message) => {
+// Learn the current plug state so we don't fight it.
+onTopic(config.ampSetTopic.replace(/\/set$/, ""), (message) => {
     try {
         const st = JSON.parse(message.toString()).state;
         if (st === "ON" || st === "OFF") {

@@ -1,19 +1,11 @@
 // IKEA Zigbee remote input.
 // Maps remote button actions to PiRadio events. Amplifier power is handled
 // centrally in amp.js; this module only forwards the remote's intents.
-import mqtt from "mqtt";
-import { piradio, state } from "./piradio.js";
+import { piradio } from "./piradio.js";
 import { config } from "./config.js";
+import { onTopic } from "./mqtt.js";
 
-const client = mqtt.connect(config.mqttUrl);
-
-client.on("connect", () => {
-    client.subscribe(config.remoteTopic, (err) => {
-        if (err) state.errors.push("zigbee: " + err);
-    });
-});
-
-client.on("message", (topic, message) => {
+onTopic(config.remoteTopic, (message) => {
     let action;
     try { action = JSON.parse(message.toString()).action; } catch { return; }
     switch (action) {
