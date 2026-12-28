@@ -28,13 +28,14 @@ IKEA smart plug over Zigbee.
 Flash **Raspberry Pi OS (Bookworm or trixie, 64-bit)** with the Raspberry Pi Imager
 (https://www.raspberrypi.org/software/). In the imager's advanced options set
 the hostname to `pi`, enable SSH (public key), and configure Wi-Fi + locale
-(country `DE`). On first boot:
+(country `DE`). Add your laptop's default public key (`~/.ssh/id_ed25519.pub`
+or `~/.ssh/id_rsa.pub`) in the imager so you can connect straight away with
+`ssh pi@pi.local` — no dedicated key needed. On first boot:
 
 ```bash
 passwd                                   # set the pi password
-# copy your laptop's ~/.ssh/id_rsa.pub into the Pi's ~/.ssh/authorized_keys
-ssh-keygen                               # if you need a key for GitHub
-# add the public key to GitHub, then:
+ssh-keygen                               # only if you need a key for GitHub
+# add that public key to GitHub, then:
 ```
 
 ### Wi-Fi
