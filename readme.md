@@ -1,16 +1,16 @@
 # PiRadio — Raspberry Pi reconstruction guide
 
 How to rebuild the PiRadio box from a blank SD card. The audio stack is
-**PipeWire + WirePlumber** with three players (MPD / Shairport Sync /
-go-librespot) feeding one sink, controlled by a Node.js app. For the detailed
-rationale, file-by-file changes and revert steps see [DEPLOY.md](DEPLOY.md).
+**PipeWire + WirePlumber** with three players (MPD / Shairport Sync / Soloist)
+feeding one sink, controlled by a Node.js app. For the detailed rationale,
+file-by-file changes and revert steps see [DEPLOY.md](DEPLOY.md).
 
 Architecture overview:
 
 ```
  IKEA remote ─┐                         ┌─ MPD ............ internet radio
  Web UI :80 ──┤  PiRadio (Node, user pi)├─ Shairport Sync . AirPlay 2
-              │  source switch · volume  ├─ go-librespot ... Spotify Connect
+              │  source switch · volume  ├─ Soloist ....... Spotify Connect
               │  · amp policy · metadata │
               └──────────┬───────────────┘
             wpctl volume │ MQTT amp              all players →
@@ -25,7 +25,7 @@ IKEA smart plug over Zigbee.
 
 ## 1. Base OS
 
-Flash **Raspberry Pi OS (Bookworm, 64-bit)** with the Raspberry Pi Imager
+Flash **Raspberry Pi OS (Bookworm or trixie, 64-bit)** with the Raspberry Pi Imager
 (https://www.raspberrypi.org/software/). In the imager's advanced options set
 the hostname to `pi`, enable SSH (public key), and configure Wi-Fi + locale
 (country `DE`). On first boot:
@@ -36,6 +36,23 @@ passwd                                   # set the pi password
 ssh-keygen                               # if you need a key for GitHub
 # add the public key to GitHub, then:
 ```
+
+### Wi-Fi
+
+Easiest is to set SSID + password (and country `DE`) in the Imager's advanced
+options above. To add or change a network later — Bookworm uses NetworkManager,
+so the old `/boot/wpa_supplicant.conf` method no longer works:
+
+```bash
+sudo nmcli radio wifi on
+nmcli dev wifi list                                  # find the SSID
+sudo nmcli dev wifi connect "SSID" password "PSK"    # add/connect
+sudo nmcli connection modify "SSID" connection.autoconnect yes
+nmcli connection show                                # verify saved profiles
+```
+
+For a fully headless first boot (no imager Wi-Fi), pre-seed a connection file
+at `/etc/NetworkManager/system-connections/<ssid>.nmconnection` (mode `600`).
 
 ## 2. MQTT broker + Zigbee2MQTT (remote + amplifier plug)
 
@@ -116,21 +133,19 @@ sudo systemctl enable shairport-sync
 Output + user are set to PipeWire/`pi` by `setup-pi.sh` (step 7). Keep the
 AirPlay device name in `/etc/shairport-sync.conf` (`general.name`).
 
-### Spotify Connect — go-librespot (installed per DEPLOY.md)
+### Spotify Connect — Soloist (installed per DEPLOY.md)
 
-The modern librespot with a WebSocket/HTTP API that PiRadio integrates:
+Soloist is Spotify's official embedded Connect player; it outputs natively to
+PipeWire. Userland is 32-bit (`dpkg --print-architecture = armhf`), so use the
+32-bit ARM binary.
 
 ```bash
-mkdir -p ~/bin && cd /tmp
-# NOTE: userland is 32-bit (dpkg --print-architecture = armhf) — use the
-# 32-bit ARM asset (e.g. linux_armv7 / linux_arm), NOT arm64. Verify the
-# exact asset name on the releases page.
-curl -L -o go-librespot.tar.gz \
-  https://github.com/devgianlu/go-librespot/releases/latest/download/go-librespot_linux_armv7.tar.gz
-tar xzf go-librespot.tar.gz -C ~/bin go-librespot
-# config.yml + user service are written by setup-pi.sh (step 9), then:
-systemctl --user enable --now go-librespot
+sudo install -m 0755 ~/soloist /usr/local/bin/soloist   # place the binary
+soloist setup-api-key                                   # store your Spotify API key
+# the --user service is written by setup-pi.sh (step 9), then:
+systemctl --user enable --now soloist
 ```
+Then pick **PiRadio** in the Spotify app to log it in.
 
 ## 5. Audio stack + services — run the setup script
 
@@ -161,8 +176,8 @@ Path is configurable via `PIRADIO_MUSIC_DIR` (see `config.js`).
 
 ```bash
 wpctl status                                   # PipeWire up, default sink = Headphones
-systemctl status piradio mpd shairport-sync    # active; piradio runs as user pi
-systemctl --user status pipewire wireplumber go-librespot
+systemctl status piradio mpd shairport-sync nqptp  # active; piradio/mpd/shairport as user pi
+systemctl --user status pipewire wireplumber soloist
 sudo reboot                                    # everything must come back automatically
 ```
 

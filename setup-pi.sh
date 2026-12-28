@@ -73,10 +73,11 @@ import re, sys, io
 user = sys.argv[1]
 p = "/etc/mpd.conf"
 s = open(p).read()
-# force mpd to run as pi
-s = re.sub(r'(?m)^\s*user\s+".*"\s*$', f'user\t\t\t\t"{user}"', s)
-if 'user' not in s:
-    s = f'user\t\t\t\t"{user}"\n' + s
+# MPD runs as pi via the systemd override; drop user/group directives so it
+# doesn't try to setuid/setgid (fails when not root, and package upgrades
+# reintroduce them by replacing the conffile).
+s = re.sub(r'(?m)^\s*user\s+".*"\s*$', '', s)
+s = re.sub(r'(?m)^\s*group\s+".*"\s*$', '', s)
 # remove existing active (non-commented) audio_output blocks
 s = re.sub(r'(?ms)^audio_output\s*\{.*?\}\s*', '', s)
 # strip our previously-appended mixer line + marker comment (idempotent re-run)
@@ -161,41 +162,28 @@ WantedBy=multi-user.target
 EOF
 sudo chown -R "$PI_USER":"$PI_USER" "$HOME/piradio"
 
-say "9. Spotify Connect receiver (go-librespot) preparation"
-# User installs the go-librespot binary into ~/bin/go-librespot (see DEPLOY.md).
-mkdir -p "$HOME/.config/go-librespot" "$HOME/bin"
-if [ ! -f "$HOME/.config/go-librespot/config.yml" ]; then
-cat > "$HOME/.config/go-librespot/config.yml" <<'EOF'
-device_name: "PiRadio"
-device_type: "speaker"
-# Route to PipeWire via the ALSA compatibility layer (same path as Shairport).
-audio_backend: "alsa"
-audio_device: "default"
-server:
-  enabled: true
-  address: "localhost"
-  port: 3678
-  allow_origin: "*"
-EOF
-echo "wrote go-librespot config.yml"
-fi
+say "9. Spotify Connect via Soloist (Spotify's embedded player) preparation"
+# You install the Soloist binary to /usr/local/bin/soloist and run
+# `soloist setup-api-key` once to store your API key (see DEPLOY.md).
+# Soloist outputs natively to PipeWire; --volume-passthrough keeps master
+# volume with PipeWire. It logs in when you pick "PiRadio" in the Spotify app.
 mkdir -p "$HOME/.config/systemd/user"
-cat > "$HOME/.config/systemd/user/go-librespot.service" <<EOF
+cat > "$HOME/.config/systemd/user/soloist.service" <<EOF
 [Unit]
-Description=go-librespot Spotify Connect
+Description=Soloist Spotify Connect
 After=pipewire.service wireplumber.service
 Wants=pipewire.service
 
 [Service]
-ExecStart=$HOME/bin/go-librespot --config_dir $HOME/.config/go-librespot
+ExecStart=/usr/local/bin/soloist -n PiRadio --integrator-name piradio --volume-passthrough -w 127.0.0.1:3678 -D %h/.local/share/soloist
 Restart=always
 RestartSec=5
 
 [Install]
 WantedBy=default.target
 EOF
-echo "wrote go-librespot user service (enable after installing the binary:"
-echo "  systemctl --user enable --now go-librespot )"
+echo "wrote soloist user service (after installing the binary + api key:"
+echo "  systemctl --user enable --now soloist )"
 
 say "10. Reload and restart services"
 sudo systemctl daemon-reload

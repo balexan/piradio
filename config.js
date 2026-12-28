@@ -28,8 +28,8 @@ export const config = {
     // Turn the amplifier off after this many minutes without playback.
     ampOffMinutes: parseInt(process.env.PIRADIO_AMP_OFF_MINUTES || "15"),
 
-    // Spotify Connect receiver (go-librespot compatible) local API.
-    // The receiver exposes an HTTP API for control and a WebSocket for events.
-    spotifyApiBase: process.env.PIRADIO_SPOTIFY_API || "http://localhost:3678",
-    spotifyWsUrl: process.env.PIRADIO_SPOTIFY_WS || "ws://localhost:3678/events",
+    // Spotify Connect via Soloist (Spotify's embedded player). Controlled with
+    // the `soloist ctl` CLI; state/metadata from `soloist ctl now --json`;
+    // events streamed by `soloist ctl trace`.
+    soloistBin: process.env.PIRADIO_SOLOIST || "/usr/local/bin/soloist",
 };
