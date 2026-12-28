@@ -76,7 +76,22 @@ async function refresh() {
     }
 }
 
-// --- Event stream: any Soloist event triggers a debounced state refresh ---
+// Handle an individual parsed trace event.
+// Soloist runs with --volume-passthrough, so volume changes from the Spotify
+// app arrive here as {"type":"volume_changed","volume":0-100} without touching
+// the audio stream. We map that straight onto the PipeWire master volume (also
+// 0-100), but only while Spotify is the active source so a stray app adjustment
+// can't move the volume out from under radio/AirPlay.
+function handleEvent(d) {
+    if (!d || !d.type) return;
+    if (d.type === "volume_changed" && typeof d.volume === "number") {
+        if (state.type === "spotify") piradio.emit("volume", d.volume);
+    }
+}
+
+// --- Event stream: parse volume events, and debounce a state refresh ---
+// Trace lines are "<millis> <json>". Chunks may carry several lines or a
+// partial line, so buffer and split on newlines.
 function startTrace() {
     let proc;
     try {
@@ -85,8 +100,19 @@ function startTrace() {
         setTimeout(startTrace, 5000);
         return;
     }
+    let buf = "";
     let timer;
-    proc.stdout.on("data", () => {
+    proc.stdout.on("data", (chunk) => {
+        buf += chunk.toString();
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (!line) continue;
+            const sp = line.indexOf(" ");
+            const jsonStr = sp >= 0 ? line.slice(sp + 1) : line;
+            try { handleEvent(JSON.parse(jsonStr)); } catch (e) {}
+        }
         clearTimeout(timer);
         timer = setTimeout(refresh, 300);
     });
