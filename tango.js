@@ -2,6 +2,7 @@ import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 import {app} from "./webinterface.js"
 import { piradio } from "./piradio.js"
+import { config } from "./config.js"
 const querystring = require("querystring")
 const fs = require('fs');
 import { URL } from 'url';
@@ -10,9 +11,9 @@ const __dirname = new URL('.', import.meta.url).pathname;
 app.get("/tangodir.html", function(request, response) {
     response.sendFile(__dirname + "/views/tangodir.html");
   });
-  
-  app.get("/tango", function(req,res) { 
-    const folderPath = "/media/exfat";
+
+  app.get("/tango", function(req,res) {
+    const folderPath = config.musicDir;
     fs.readdir(folderPath, { withFileTypes: true }, (err, files) => {
         if (err) return res.status(500).send({ error: err});
         let dirs={}
@@ -28,7 +29,7 @@ app.get("/tangodir.html", function(request, response) {
   
   app.get("/tangosongs", function(request, res) {
     const dir = querystring.unescape(request.query.dir)
-    const folderPath = "/media/exfat/"+request.query.dir;
+    const folderPath = config.musicDir + "/" + request.query.dir;
     fs.readdir(folderPath, { withFileTypes: true }, (err, files) => {
         if (err) return res.status(500).send({ error: err});
         let dirs = files.map(dir => dir.name);
@@ -40,7 +41,7 @@ app.get("/tangodir.html", function(request, response) {
     const dir = querystring.unescape(req.query.dir) // .replace(/'/g, "\'\'");
     const song = querystring.unescape(req.query.song) // .replace(/'/g, "\'\'");
 
-    const folderPath = "/media/exfat/"+dir
+    const folderPath = config.musicDir + "/" + dir
     fs.readdir(folderPath, { withFileTypes: true }, (err, files) => {
       if (err) return res.status(500).send({ error: err});
       let fileList=[]

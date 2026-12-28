@@ -1,77 +1,106 @@
 import EventEmitter from 'node:events';
 
-export let state= {
-    paused: false,
+// Shared application state, broadcast to clients on every change.
+export let state = {
+    paused: true,
+    type: "radio",          // active source: 'radio' | 'file' | 'airplay' | 'spotify'
     station: -1,
-    volume: 20,
+    volume: 20,             // PipeWire master volume, 0-100
+    muted: false,
     ampon: false,
-    type: "radio",
-    song: '',
+    song: "",               // file: song number; radio/file: now-playing text
     list: [],
-    errors: ['Errors:']
-}
+    metadata: { title: "", artist: "", album: "", art: "" },
+    errors: ["Errors:"],
+};
+
+const SOURCES = ["radio", "file", "airplay", "spotify"];
 
 class piRadioClass extends EventEmitter {
-    constructor(){
-        super()
-        async function importThem(){
-            await import('./webinterface.js')
-            await import('./mpc.js')
-//            await import('./mouse.js')
-//            await import('./spotify.js')
-//            await import('./tango.js')
-//            await import('./airplay.js')
-            await import('./zigbee.js')
+    constructor() {
+        super();
+        async function importThem() {
+            // Order matters: webinterface creates the express app the
+            // route-adding modules (tango, spotify browse) depend on.
+            await import("./webinterface.js");
+            await import("./volume.js");
+            await import("./amp.js");
+            await import("./mpc.js");
+            await import("./tango.js");
+            await import("./spotify.js");
+            await import("./airplay.js");
+            await import("./zigbee.js");
         }
-        importThem()
+        importThem();
     }
 }
 
 export const piradio = new piRadioClass();
 
-piradio.on('playpause', () => {
-    if (state.paused){
-        piradio.emit('play', {type: 'radio', station: state.station == -1 ? 0 : state.station}); 
-    } else {
-        piradio.emit('pause'); 
+// --- Source switching ---------------------------------------------------
+// Make one source active, stop the others, and report activity so the
+// amplifier turns on. Players listen for 'stopothers' and stop themselves
+// when they are not the named target.
+function activate(type) {
+    state.type = type;
+    state.paused = false;
+    piradio.emit("stopothers", type);
+    piradio.emit("activity");
+    piradio.emit("statechange", state);
+}
+
+// --- Playback events ----------------------------------------------------
+piradio.on("play", (what) => {
+    if (!what || !SOURCES.includes(what.type)) return;
+    if (what.type === "radio") {
+        state.station = what.station;
+    } else if (what.type === "file") {
+        state.song = what.song;
+        state.list = what.list;
     }
+    activate(what.type);
 });
 
-piradio.on('play', (what) => {
-    state.radio = what.type == 'radio' 
-    state.type = what.type
-    state.paused = false
-    if (what.type=='radio'){
-        state.station = what.station
-    } else {
-        if (what.type=='file'){
-            state.song=what.song
-            state.list=what.list
+piradio.on("resume", () => {
+    state.paused = false;
+    piradio.emit("activity");
+    piradio.emit("statechange", state);
+});
+
+// A player reports it paused/stopped. Only react when it is the active
+// source — this prevents cross-source feedback loops when we stop a player
+// in order to switch sources.
+piradio.on("pause", (e) => {
+    if (e && e.source && e.source !== state.type) return;
+    state.paused = true;
+    piradio.emit("statechange", state);
+});
+
+piradio.on("playpause", () => {
+    if (state.paused) {
+        if (state.type === "radio") {
+            piradio.emit("play", { type: "radio", station: state.station === -1 ? 0 : state.station });
+        } else {
+            piradio.emit("resume", { source: state.type });
         }
-        state.radio=false
+    } else {
+        piradio.emit("pause", { source: state.type });
     }
-    piradio.emit('statechange',state)
 });
 
-piradio.on('pause', () => {
-    state.paused = true
-    piradio.emit('statechange',state)
+// --- Metadata -----------------------------------------------------------
+piradio.on("metadata", (meta) => {
+    state.metadata = {
+        title: meta.title || "",
+        artist: meta.artist || "",
+        album: meta.album || "",
+        art: meta.art || "",
+    };
+    piradio.emit("statechange", state);
 });
 
-piradio.on('volumeup', () => {
-    if (state.volume < 96) piradio.emit('volume', state.volume + 5)
-});
-
-piradio.on('volumedown', () => {
-    if (state.volume > 5) piradio.emit('volume', state.volume - 5)
-});
-
-piradio.on('volume', (vol) => {
-    state.volume = vol
-    piradio.emit('statechange',state)
-});
-
-piradio.on('ampon', (on) => {
-    state.ampon = on
-    piradio.emit('statechange',state)
+// --- Amp status (published by amp.js) -----------------------------------
+piradio.on("ampstate", (on) => {
+    state.ampon = on;
+    piradio.emit("statechange", state);
 });

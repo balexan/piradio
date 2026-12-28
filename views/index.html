@@ -9,20 +9,23 @@
 <link rel="apple-touch-icon" href="public/apple-touch-icon.png">
   </head>
     <style>
-	button{font-size:24px; width: 140px; height: 140px; overflow: hidden; border-radius: 35px; padding: 0px; margin: 3px} 
+	button{font-size:24px; padding: 15px; overflow: hidden; border-radius: 35px; margin: 3px}
+
 	.slider{width: 100%; height: 100px;}
+
 
 button > img,
 button > span {
   vertical-align: middle;
 }
 
+body{ background-color: black; color: #eee; font-family: system-ui, sans-serif;}
 .s{
   line-height: 100px;
   -webkit-appearance: none;
   width: 100%;
   height: 20px;
-  border-radius: 5px;  
+  border-radius: 5px;
   background: #d3d3d3;
   outline: none;
   opacity: 0.7;
@@ -35,7 +38,7 @@ button > span {
   appearance: none;
   width: 25px;
   height: 65px;
-  border-radius: 50%; 
+  border-radius: 50%;
   background: #4CAF50;
   cursor: pointer;
 }
@@ -51,7 +54,7 @@ button > span {
 .s2{
 height: 100px;
 line-height: 100px;
-border: 0.5px solid rgb(216, 216, 216);
+border: 0px solid rgb(216, 216, 216);
 border-radius: 35px;
 margin: 3px;
 padding: 10px;
@@ -61,6 +64,24 @@ padding: 10px;
   margin:5px;
 }
 
+/* Now playing panel */
+.nowplaying{
+  display:flex; align-items:center; gap:16px;
+  margin:12px; padding:14px; border-radius:20px;
+  background:#111114; min-height:80px;
+}
+.nowplaying img{
+  width:72px; height:72px; border-radius:12px; object-fit:cover;
+  background:#222; flex:0 0 auto;
+}
+.nowplaying .np-text{ overflow:hidden; }
+.np-source{
+  display:inline-block; font-size:13px; font-weight:700; letter-spacing:.5px;
+  text-transform:uppercase; color:#00e5ff; margin-bottom:4px;
+}
+.np-title{ font-size:20px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.np-artist{ font-size:15px; color:#aaa; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
 .status{
   padding: 10px;
   margin: 10px;
@@ -69,20 +90,52 @@ padding: 10px;
   background: #f5f5f5;
 }
 
+.play-button{
+  border: 3px solid #ccc;
+  border-radius: 30px;
+  margin: 20px;
+}
+
+.play-button.paused{
+  background: black;
+  color: white;
+  cursor: pointer
+}
+
+.play-button.playing{
+  border: 3px solid #ccc;
+   pointer-events: none;
+}
+
 .pause-button{
   border: 3px solid #ccc;
+   border-radius: 30px;
 }
 
 .pause-button.paused{
-  border: 8px solid #ff4444;
+  background: black;
+  color: white;
+   pointer-events: none;
+   border-color: grey;
 }
 
 .pause-button.playing{
-  border: 8px solid #44ff44;
+    background: black;
+  color: white;
+  cursor: pointer
+}
+
+.pause-button.playing:active{
+  background: white;
+  color: black;
+}
+
+.nav-button{
+  border: 3px solid #ccc; border-radius: 30px; background: black; color: white; cursor: pointer;
 }
 
 .radio-button{
-  border: 3px solid #ccc;
+  border: 3px solid #ccc; width: 140px; height: 140px;
 }
 
 .radio-button.selected{
@@ -91,6 +144,8 @@ padding: 10px;
 
 .amp-button{
   border: 3px solid #ccc;
+    border-radius: 30px;
+  margin: 20px;
 }
 
 .amp-button.on{
@@ -106,40 +161,45 @@ padding: 10px;
 let socket;
 let updating = false; // Flag to prevent circular updates
 
+const SOURCE_LABELS = { radio: 'Internet Radio', file: 'Tango', airplay: 'AirPlay', spotify: 'Spotify' };
+
 function updateStatus(status) {
+  // Now playing panel: active source + metadata
+  const meta = status.metadata || {};
+  document.getElementById('np-source').textContent = SOURCE_LABELS[status.type] || status.type || '';
+  document.getElementById('np-title').textContent = meta.title || (status.paused ? 'Paused' : 'Playing');
+  document.getElementById('np-artist').textContent = [meta.artist, meta.album].filter(Boolean).join(' · ');
+  const art = document.getElementById('np-art');
+  if (meta.art) { art.src = meta.art; art.style.visibility = 'visible'; }
+  else { art.removeAttribute('src'); art.style.visibility = 'hidden'; }
+
+  // Hidden debug status
   document.getElementById('status-station').textContent = status.station;
   document.getElementById('status-volume').textContent = status.volume;
   document.getElementById('status-paused').textContent = status.paused ? 'Yes' : 'No';
   document.getElementById('status-type').textContent = status.type;
   document.getElementById('status-song').textContent = status.song || 'N/A';
   document.getElementById('status-ampon').textContent = status.ampon ? 'On' : 'Off';
-  
-  // Update volume slider without triggering change event
+
+  // Volume slider reflects PipeWire master volume (any source)
   const volumeSlider = document.getElementById('myRange');
   updating = true;
   volumeSlider.value = status.volume;
   updating = false;
-  
-  // Update pause button appearance based on paused status
+
+  // Play/Stop button appearance
   const pauseButton = document.getElementById('pauseButton');
-  if (status.paused) {
-    pauseButton.className = 'pause-button paused';
-  } else {
-    pauseButton.className = 'pause-button playing';
-  }
-  
-  // Update radio button borders based on selected station
-  const radioButtons = ['radio0', 'radio1', 'radio2'];
-  radioButtons.forEach((buttonId, index) => {
+  pauseButton.className = status.paused ? 'pause-button paused' : 'pause-button playing';
+  const playButton = document.getElementById('playButton');
+  playButton.className = status.paused ? 'play-button paused' : 'play-button playing';
+
+  // Radio preset highlight (only when radio is the active source)
+  ['radio0', 'radio1', 'radio2'].forEach((buttonId, index) => {
     const button = document.getElementById(buttonId);
-    if (status.type === 'radio' && status.station === index) {
-      button.className = 'radio-button selected';
-    } else {
-      button.className = 'radio-button';
-    }
+    button.className = (status.type === 'radio' && status.station === index) ? 'radio-button selected' : 'radio-button';
   });
-  
-  // Update amp button borders based on amp status
+
+  // Amp buttons
   const ampOnButton = document.getElementById('ampOn');
   const ampOffButton = document.getElementById('ampOff');
   if (status.ampon) {
@@ -152,114 +212,73 @@ function updateStatus(status) {
 }
 
 document.addEventListener("DOMContentLoaded", function() {
-  // Initialize WebSocket connection
   socket = io();
-  
-  socket.on('connect', function() {
-    console.log('Connected to server');
-  });
-  
-  socket.on('status', function(status) {
-    console.log('Status update received:', status);
-    updateStatus(status);
-  });
-  
-  socket.on('disconnect', function() {
-    console.log('Disconnected from server');
-  });
+  socket.on('connect', () => console.log('Connected to server'));
+  socket.on('status', (status) => { console.log('Status update:', status); updateStatus(status); });
+  socket.on('disconnect', () => console.log('Disconnected from server'));
 
-  var url = "/tango";
-
-  fetch(url)
-    .then(response => {
-      if (!response.ok) {
-        throw new Error("HTTP error " + response.status);
-      }
-      return response.json();
-    })
+  // Tango (local file) browser
+  fetch("/tango")
+    .then(response => { if (!response.ok) throw new Error("HTTP " + response.status); return response.json(); })
     .then(json => {
       var div = document.getElementById('tango');
-          for (let item in json){
-            var line = document.createElement('div')
-            var name = document.createElement('span')
-            name.textContent=item
+      for (let item in json){
+        var line = document.createElement('div')
+        var name = document.createElement('span')
+        name.textContent=item
 
-            var tango = document.createElement('a');
-            tango.classList.add('space')
-            tango.textContent = 'Tango';
-            tango.href = '/tangodir.html?item='+encodeURIComponent(json[item].tango);
+        var tango = document.createElement('a');
+        tango.classList.add('space'); tango.textContent = 'Tango';
+        tango.href = '/tangodir.html?item='+encodeURIComponent(json[item].tango);
 
-            var milonga = document.createElement('a');
-            milonga.textContent = 'Milonga';
-            milonga.classList.add('space')
-            milonga.href = '/tangodir.html?item='+encodeURIComponent(json[item].milonga);
+        var milonga = document.createElement('a');
+        milonga.textContent = 'Milonga'; milonga.classList.add('space')
+        milonga.href = '/tangodir.html?item='+encodeURIComponent(json[item].milonga);
 
-            var vals = document.createElement('a');
-            vals.textContent = 'Vals';
-            vals.classList.add('space')
-            vals.href = '/tangodir.html?item='+encodeURIComponent(json[item].vals);
+        var vals = document.createElement('a');
+        vals.textContent = 'Vals'; vals.classList.add('space')
+        vals.href = '/tangodir.html?item='+encodeURIComponent(json[item].vals);
 
-            var mixed = document.createElement('a');
-            mixed.textContent = 'Mixed';
-            mixed.classList.add('space')
-            mixed.href = '/tangodir.html?item='+encodeURIComponent(json[item].other);
+        var mixed = document.createElement('a');
+        mixed.textContent = 'Mixed'; mixed.classList.add('space')
+        mixed.href = '/tangodir.html?item='+encodeURIComponent(json[item].other);
 
-            line.appendChild(name)
-            if (json[item].tango) line.appendChild(tango);
-            if (json[item].milonga) line.appendChild(milonga);
-            if (json[item].vals) line.appendChild(vals);
-            if (json[item].other) line.appendChild(mixed);
-            div.appendChild(line)
-          };
-    })
-    .catch(err => {
-      console.log('Fetch Error :-S', err);
-    });
-
-  url = "/favouriteAlbums";
-
-  fetch(url)
-    .then(response => {
-      if (!response.ok) {
-        throw new Error("HTTP error " + response.status);
+        line.appendChild(name)
+        if (json[item].tango) line.appendChild(tango);
+        if (json[item].milonga) line.appendChild(milonga);
+        if (json[item].vals) line.appendChild(vals);
+        if (json[item].other) line.appendChild(mixed);
+        div.appendChild(line)
       }
-      return response.json();
     })
-    .then(json => {
-      var div = document.getElementById('favourites');
-          for (let item of json.body.items){
-
-            var link = document.createElement('a');
-            link.classList.add('space')
-            link.href = '/playSpotify?what=album:'+item.album.id;
-          
-            var img = document.createElement('img')
-            img.src=item.album.images[1].url
-            link.appendChild(img)
-            div.appendChild(link)
-
-          };
-    })
-    .catch(err => {
-      console.log('Fetch Error :-S', err);
-    });
-
-
-
+    .catch(err => console.log('Fetch Error (tango):', err));
 });
 </script>
   <body>
-    <button id="pauseButton" class="pause-button" onclick="fetch('/pause')"><img width="100px" src="pause.png"></button>
-    <button id="radio0" class="radio-button" onclick="fetch('/0')"><img width="120px" src="rrm.png" onclick="fetch('/0')"></button>  
-    <button id="radio1" class="radio-button" onclick="fetch('/1')"><img width="120px" src="atr.png" onclick="fetch('/1')"></button>  
-    <button id="radio2" class="radio-button" onclick="fetch('/2')"><img width="100px" src="jrf.png" onclick="fetch('/2')"></button>  
-     <button id="ampOn" class="amp-button" onclick="fetch('/on')">ON</button>
-  <button id="ampOff" class="amp-button" onclick="fetch('/off')">OFF</button>
-  </body>
-  <div class="s2">
+    <div class="nowplaying">
+      <img id="np-art" style="visibility:hidden">
+      <div class="np-text">
+        <span id="np-source" class="np-source"></span>
+        <div id="np-title" class="np-title"></div>
+        <div id="np-artist" class="np-artist"></div>
+      </div>
+    </div>
+
+    <button id="playButton" class="play-button" onclick="fetch('/pause')">&#9654; Play</button>
+    <button id="pauseButton" class="pause-button" onclick="fetch('/pause')">&#9209; Stop</button>
+    <button id="prevButton" class="nav-button" onclick="fetch('/prev')">&#9198;</button>
+    <button id="nextButton" class="nav-button" onclick="fetch('/next')">&#9197;</button>
+    <button id="ampOn" class="amp-button" onclick="fetch('/on')">Amp on/off</button>
+    <button id="ampOff" class="amp-button" onclick="fetch('/off')">OFF</button>
+      <div class="s2">
      <input type="range" min="1" max="100" value="50" class="s" id="myRange" oninput="if(!updating) fetch('/vol/'+this.value)"></input>
 </div>
-<div class="status">
+    <button id="radio0" class="radio-button" onclick="fetch('/0')"><img width="120px" src="rrm.png" onclick="fetch('/0')"></button>
+    <button id="radio1" class="radio-button" onclick="fetch('/1')"><img width="120px" src="atr.png" onclick="fetch('/1')"></button>
+    <button id="radio2" class="radio-button" onclick="fetch('/2')"><img width="100px" src="jrf.png" onclick="fetch('/2')"></button>
+  </body>
+
+<div class="status" style="display:none;">
   <h3>Current Status</h3>
   <p><strong>Station:</strong> <span id="status-station">-</span></p>
   <p><strong>Volume:</strong> <span id="status-volume">-</span></p>
@@ -268,6 +287,5 @@ document.addEventListener("DOMContentLoaded", function() {
   <p><strong>Song:</strong> <span id="status-song">-</span></p>
   <p><strong>Amp On:</strong> <span id="status-ampon">-</span></p>
 </div>
-<div id="favourites"></div>
 <div id="tango"></div>
 </html>

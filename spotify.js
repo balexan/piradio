@@ -1,119 +1,84 @@
-import { createRequire } from 'module';
+// Spotify Connect integration.
+// Talks to a locally-running Spotify Connect receiver (go-librespot
+// compatible) that exposes an HTTP control API and a WebSocket event stream.
+// The receiver outputs audio through PipeWire; master volume stays with
+// PipeWire, so this module handles only transport + metadata, not volume.
+//
+// The connection retries quietly so PiRadio runs fine before the receiver is
+// installed. Endpoints are configured in config.js.
+import { createRequire } from "module";
 const require = createRequire(import.meta.url);
-import {app} from "./webinterface.js"
-import { piradio, state } from "./piradio.js"
-import * as fs from 'fs';
-const querystring = require("querystring")
-const SpotifyWebApi = require("spotify-web-api-node");
+const WebSocket = require("ws");
+import { piradio, state } from "./piradio.js";
+import { config } from "./config.js";
 
-let livingRoomId="ce209d6834e61e7b16445fe3def1e6e4f777c415"
-let client_id= "2c77aeb70d644c20a3dc05abae8ed720"
-let clientSecret= "2b0f0b84a3b34509854e48e07708d565"
-
-let redirect_uri = 'http://pi.local:80/callback'
-let token='BQBc4HJkHpxFZgETFiYOAh_GGpUH-ssHooV40zMoCGmAhF_U97sksnnpGSeRijl5inGuNh-M9YpdrxatSGQjJrc08b2-FGWfdqNDXydAyZaYiQnkdzmUzpRAtkKrDr2bTo6LWNs0QGFGKLThfi6x449qcKvctS6C7S_aBOnM4Z4VRwBafnraN-cGWwYhVqzlUZnRfiw'
-let refresh_token='AQCdROcpKPownlZuZbyk_0DANQUXXw6jeOvJlbyXMzu4DNzv7zJvgTM81KYyaOjSsaHMylIDUBVWvFQrQdPWPaTKZ0RRaxixErqVQqVRaqPRC-lbXLSYqmvsijy-3T70Ol4'
-
-
-const spotifyApi = new SpotifyWebApi({
-    clientId: "2c77aeb70d644c20a3dc05abae8ed720",
-    clientSecret: "2b0f0b84a3b34509854e48e07708d565",
-    redirectUri: redirect_uri
-})
-
-async function doInitalStuff(){
-
-        spotifyApi.setRefreshToken(token_data.refresh_token);
-        let data = await spotifyApi.refreshAccessToken() 
-        spotifyApi.setAccessToken(data.body['access_token']);
+async function cmd(path, body) {
+    try {
+        await fetch(config.spotifyApiBase + path, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: body ? JSON.stringify(body) : undefined,
+        });
+    } catch (e) {
+        // Receiver not running yet is expected and would otherwise spam the
+        // error list on every source switch; the WS connection is the real
+        // health signal. Swallow transport-control connection failures.
+    }
 }
-let token_data = require('./spotify.json')
 
-doInitalStuff()
+// --- Transport control (only when Spotify is the active source) ---------
+piradio.on("resume", (e) => { if (e && e.source === "spotify") cmd("/player/resume"); });
+piradio.on("pause", (e) => { if (!e || e.source === "spotify") cmd("/player/pause"); });
+piradio.on("next", () => { if (state.type === "spotify") cmd("/player/next"); });
+piradio.on("prev", () => { if (state.type === "spotify") cmd("/player/prev"); });
+piradio.on("stopothers", (target) => { if (target !== "spotify") cmd("/player/pause"); });
 
-app.get('/login', function(req, res) {
+// --- Event stream -------------------------------------------------------
+function emitMetadata(d) {
+    if (!d) return;
+    piradio.emit("metadata", {
+        title: d.name || d.track_name || "",
+        artist: Array.isArray(d.artist_names) ? d.artist_names.join(", ") : (d.artist_names || ""),
+        album: d.album_name || "",
+        art: d.album_cover_url || "",
+    });
+}
 
-  var state = "whatever"
-  var scope = 'user-read-private user-library-read user-read-email user-read-playback-state user-modify-playback-state';
-
-  res.redirect('https://accounts.spotify.com/authorize?' +
-    querystring.stringify({
-      response_type: 'code',
-      client_id: client_id,
-      scope: scope,
-      redirect_uri: redirect_uri,
-      state: state
-    }));
-});
-
-app.get('/callback', async(req, res)=>{
+function connect() {
+    let ws;
     try {
-        spotifyApi.authorizationCodeGrant(req.query.code)
-        .then(async (data)=>{
-            console.log('The token expires in ' + data.body['expires_in']);
-            console.log('The access token is ' + data.body['access_token']);
-            console.log('The refresh token is ' + data.body['refresh_token']);
-            
-            spotifyApi.setAccessToken(data.body['access_token']);
-            spotifyApi.setRefreshToken(data.body['refresh_token']);
-            fs.writeFile('spotify.json',JSON.stringify(data.body,null,2),(err) => {
-                if (err) throw err;
-                console.log('The file has been saved!');
-              });  
-            res.send('ok')
-        }, (error)=>{
-            console.log("Error "+error)
-        })
-    } catch (e) { state.errors.push("spotify "+e)}
-})
+        ws = new WebSocket(config.spotifyWsUrl);
+    } catch (e) {
+        setTimeout(connect, 10000);
+        return;
+    }
 
-app.get('/playSpotify', async function(req, res){       
-    try {
-        await spotifyApi.transferMyPlayback([livingRoomId])
-        await spotifyApi.play({ "context_uri": "spotify:"+req.query.what  })
-        piradio.emit("play",{type: "spotify", what: req.query.what})
-        let current = await spotifyApi.getMyCurrentPlayingTrack()
-        console.log(current.body.item.album)
-        res.send('<html><body><img src="'+current.body.item.album.images[0].url+'">')
-    } catch (e) { state.errors.push("spotify "+e)}
-    piradio.emit("play", {type: "spotify", what: req.query.what})
-});
+    ws.on("message", (raw) => {
+        let msg;
+        try { msg = JSON.parse(raw.toString()); } catch { return; }
+        switch (msg.type) {
+            case "playing":
+            case "active":
+            case "will_play":
+                piradio.emit("play", { type: "spotify" });
+                if (msg.data) emitMetadata(msg.data);
+                break;
+            case "paused":
+                piradio.emit("pause", { source: "spotify" });
+                break;
+            case "stopped":
+            case "inactive":
+            case "not_playing":
+                piradio.emit("pause", { source: "spotify" });
+                break;
+            case "metadata":
+                if (state.type === "spotify") emitMetadata(msg.data);
+                break;
+        }
+    });
 
-app.get('/devices', async (req,res)=>{
-    spotifyApi.getMyDevices()
-    .then(async function(data) {
-        res.send(data)
-    })
-})
+    ws.on("close", () => setTimeout(connect, 10000));
+    ws.on("error", () => { /* receiver not up yet; close handler retries */ });
+}
 
-app.get('/favouriteAlbums', async (req,res)=>{
-    spotifyApi.getMySavedAlbums({
-        limit : 50,
-        offset: 0
-      })
-    .then(async function(data) {
-        res.send(data)
-    }, function(err) {
-    console.log('Something went wrong!', err);
-  })
-})
-
-piradio.on('next', async ()=>{
-    if (state.type=='spotify') await spotifyApi.skipToNext()
-})
-
-piradio.on('prev', async ()=>{
-    if (state.type=='spotify') await spotifyApi.skipToPrevious()
-})
-
-piradio.on('volume', async (vol)=>{
-    if (state.type=='spotify') await spotifyApi.setVolume(vol)
-})
-
-piradio.on('pause', async (vol)=>{
-    if (state.type=='spotify') await spotifyApi.pause()
-})
-
-piradio.on('play', async (vol)=>{
-    if (state.type!='spotify') await spotifyApi.pause()
-})
+connect();

@@ -1,34 +1,59 @@
-Imager from here https://www.raspberrypi.org/software/
+# PiRadio — Raspberry Pi reconstruction guide
 
-wpa_supplicant.conf in /boot:
+How to rebuild the PiRadio box from a blank SD card. The audio stack is
+**PipeWire + WirePlumber** with three players (MPD / Shairport Sync /
+go-librespot) feeding one sink, controlled by a Node.js app. For the detailed
+rationale, file-by-file changes and revert steps see [DEPLOY.md](DEPLOY.md).
 
-ctrl_interface=DIR=/var/run/wpa_supplicant GROUP=netdev
-update_config=1
-country=DE
+Architecture overview:
 
-network={
-ssid="..."
-psk="..."
-}
+```
+ IKEA remote ─┐                         ┌─ MPD ............ internet radio
+ Web UI :80 ──┤  PiRadio (Node, user pi)├─ Shairport Sync . AirPlay 2
+              │  source switch · volume  ├─ go-librespot ... Spotify Connect
+              │  · amp policy · metadata │
+              └──────────┬───────────────┘
+            wpctl volume │ MQTT amp              all players →
+                         ▼                       PipeWire sink → Headphones (card 0)
+              PipeWire + WirePlumber             amp = Zigbee smart plug (MQTT)
+```
 
-passwd
-copy .ssh/id_rsa.pub to .ssh/authorized_keys
+The Pi stays powered on permanently; the external amplifier is switched by an
+IKEA smart plug over Zigbee.
 
+---
+
+## 1. Base OS
+
+Flash **Raspberry Pi OS (Bookworm, 64-bit)** with the Raspberry Pi Imager
+(https://www.raspberrypi.org/software/). In the imager's advanced options set
+the hostname to `pi`, enable SSH (public key), and configure Wi-Fi + locale
+(country `DE`). On first boot:
+
+```bash
+passwd                                   # set the pi password
+# copy your laptop's ~/.ssh/id_rsa.pub into the Pi's ~/.ssh/authorized_keys
+ssh-keygen                               # if you need a key for GitHub
+# add the public key to GitHub, then:
+```
+
+## 2. MQTT broker + Zigbee2MQTT (remote + amplifier plug)
+
+```bash
 sudo apt install -y mosquitto mosquitto-clients
 sudo systemctl enable mosquitto.service
 
 sudo mkdir /opt/zigbee2mqtt
 sudo chown -R ${USER}: /opt/zigbee2mqtt
 git clone --depth 1 https://github.com/Koenkk/zigbee2mqtt.git /opt/zigbee2mqtt
-cd /opt/zigbee2mqtt
-npm ci
-npm run build
-cp /opt/zigbee2mqtt/data/configuration.example.yaml /opt/zigbee2mqtt/data/configuration.yaml
-nano /opt/zigbee2mqtt/data/configuration.yaml
-# add permit_join: true on top
+cd /opt/zigbee2mqtt && npm ci && npm run build
+cp data/configuration.example.yaml data/configuration.yaml
+nano data/configuration.yaml          # add 'permit_join: true' on top (turn off later)
+```
 
-sudo nano /etc/systemd/system/zigbee2mqtt.service
+`/etc/systemd/system/zigbee2mqtt.service`:
 
+```ini
 [Unit]
 Description=zigbee2mqtt
 After=network.target
@@ -39,7 +64,6 @@ Type=notify
 ExecStart=/usr/bin/node index.js
 WorkingDirectory=/opt/zigbee2mqtt
 StandardOutput=inherit
-# Or use StandardOutput=null if you don't want Zigbee2MQTT messages filling syslog, for more options see systemd.exec(5)
 StandardError=inherit
 WatchdogSec=10s
 Restart=always
@@ -48,95 +72,110 @@ User=pi
 
 [Install]
 WantedBy=multi-user.target
+```
 
-sudo systemctl start zigbee2mqtt
+```bash
+sudo systemctl enable --now zigbee2mqtt
+```
 
+Pair the IKEA remote (publishes to `zigbee2mqtt/remote`) and the smart plug;
+rename the plug to `amp` in Zigbee2MQTT so it listens on `zigbee2mqtt/amp/set`.
 
-git clone git@github.com:balexan/piradio.git
-sudo apt install nodejs
-ssh-keygen
-add key to github
+## 3. Node.js + the PiRadio app
 
-sudo apt-get install libasound2-dev
-sudo apt-get install alsa-utils
-sudo apt-get install mpd mpc
-sudo node web
+```bash
+sudo apt install -y nodejs npm
+git clone git@github.com:balexan/piradio.git /home/pi/piradio
+cd /home/pi/piradio && npm install
+```
 
-TODO: Look at http://tinycorelinux.net/ports.html
+## 4. Players
 
-https://www.dexterindustries.com/howto/run-a-program-on-your-raspberry-pi-at-startup/
-sudo nano /lib/systemd/system/piradio.service
-[Unit]
-Description=Pi Radio
-After=multi-user.target
+### MPD (internet radio + local files)
 
-[Service]
-Type=idle
-ExecStart=/usr/bin/node /home/pi/piradio/web
+```bash
+sudo apt-get install -y mpd mpc
+```
+The audio output is reconfigured to PipeWire by `setup-pi.sh` (step 6) — do not
+hand-edit `/etc/mpd.conf` for ALSA. Stations live in `config.js`.
 
-[Install]
-WantedBy=multi-user.target
+### Shairport Sync (AirPlay 2) — build from source
 
-sudo chmod 644 /lib/systemd/system/piradio.service
-sudo reboot
-
-sudo systemctl restart piradio.service
-
-https://pimylifeup.com/raspberry-pi-spotify/
-https://appcodelabs.com/7-easy-steps-to-apple-airplay-on-raspberry-pi
-
-sudo apt-get install libpcsclite1 libpcsclite-dev
-sudo apt-get install pcscd
-npm install nfc-pcsc --save
-
-sudo crontab -e
-_/5 _ \* \* /home/pi/piradio/checkmpd.sh > /home/pi/piradio/cronlog 2>&1
-
-USB soundcard setup:
-sudo nano /etc/mpd.conf
-audio_output {
-type "alsa"
-name "USB"
-
-# device "hw:0,1" # optional
-
-        mixer_type      "software"      # optional
-
-# mixer_device "default" # optional
-
-# mixer_control "PCM" # optional
-
-# mixer_index "0" # optional
-
-}
-
-boot exfat:
-sudo apt install exfat-fuse
-sudo apt install exfatprogs
-sudo mkdir /media/exfat
-sudo mount -t exfat /dev/sda1 /media/exfat
-
-sudo blkid
-sudo nano /etc/fstab
-UUID=CA1C-06BC /media/exfat exfat defaults,auto,umask=000,users,rw 0 0
-
-airplay and spotify:
-clone repo `git clone https://github.com/nicokaiser/rpi-audio-receiver.git`
-cd ...; ./sh_install
-If you want a quick fix for your local environment open /etc/raspotify/conf and just set LIBRESPORT_AUTOPLAY to on or off:
-LIBRESPOT_AUTOPLAY=on
-
-# Shairpoint sync
-apt update
-apt upgrade # this is optional but recommended
-apt-get install --no-install-recommends build-essential git autoconf automake libtool \
-    libpopt-dev libconfig-dev libasound2-dev avahi-daemon libavahi-client-dev libssl-dev libsoxr-dev
-
+```bash
+sudo apt update && sudo apt upgrade
+sudo apt-get install --no-install-recommends -y build-essential git autoconf \
+    automake libtool libpopt-dev libconfig-dev libasound2-dev avahi-daemon \
+    libavahi-client-dev libssl-dev libsoxr-dev
 git clone https://github.com/mikebrady/shairport-sync.git
-cd shairport-sync
-autoreconf -fi
-./configure --sysconfdir=/etc --with-alsa \
-    --with-soxr --with-avahi --with-ssl=openssl --with-systemd --with-airplay-2
-make
-make install
-systemctl enable shairport-sync
+cd shairport-sync && autoreconf -fi
+./configure --sysconfdir=/etc --with-alsa --with-soxr --with-avahi \
+    --with-ssl=openssl --with-systemd --with-airplay-2
+make && sudo make install
+sudo systemctl enable shairport-sync
+```
+Output + user are set to PipeWire/`pi` by `setup-pi.sh` (step 7). Keep the
+AirPlay device name in `/etc/shairport-sync.conf` (`general.name`).
+
+### Spotify Connect — go-librespot (installed per DEPLOY.md)
+
+The modern librespot with a WebSocket/HTTP API that PiRadio integrates:
+
+```bash
+mkdir -p ~/bin && cd /tmp
+# NOTE: userland is 32-bit (dpkg --print-architecture = armhf) — use the
+# 32-bit ARM asset (e.g. linux_armv7 / linux_arm), NOT arm64. Verify the
+# exact asset name on the releases page.
+curl -L -o go-librespot.tar.gz \
+  https://github.com/devgianlu/go-librespot/releases/latest/download/go-librespot_linux_armv7.tar.gz
+tar xzf go-librespot.tar.gz -C ~/bin go-librespot
+# config.yml + user service are written by setup-pi.sh (step 9), then:
+systemctl --user enable --now go-librespot
+```
+
+## 5. Audio stack + services — run the setup script
+
+This installs PipeWire/WirePlumber, enables the `pi` user session at boot,
+sets the default sink, migrates MPD/Shairport/PiRadio to run as `pi` on `pi`'s
+PipeWire session, and installs the PiRadio systemd service (port 80 via
+`CAP_NET_BIND_SERVICE`). Every file it touches is backed up first.
+
+```bash
+cd /home/pi/piradio
+bash setup-pi.sh
+```
+
+See [DEPLOY.md](DEPLOY.md) for exactly what it changes and how to revert.
+
+## 6. External music drive (exFAT, for the Tango player)
+
+```bash
+sudo apt install -y exfat-fuse exfatprogs
+sudo mkdir -p /media/exfat
+sudo blkid                              # find the drive UUID
+sudo nano /etc/fstab                    # add the line below, then: sudo mount -a
+# UUID=CA1C-06BC /media/exfat exfat defaults,auto,umask=000,users,rw 0 0
+```
+Path is configurable via `PIRADIO_MUSIC_DIR` (see `config.js`).
+
+## 7. Verify
+
+```bash
+wpctl status                                   # PipeWire up, default sink = Headphones
+systemctl status piradio mpd shairport-sync    # active; piradio runs as user pi
+systemctl --user status pipewire wireplumber go-librespot
+sudo reboot                                    # everything must come back automatically
+```
+
+Then test, independently: the three radio presets, AirPlay, and Spotify;
+source switching (starting one pauses the others); master volume from the web
+slider and the IKEA remote; and the amplifier turning on with playback and off
+after the idle timeout.
+
+---
+
+### Notes / history
+- Older setups used a USB sound card and direct ALSA output; the current
+  default sink is the onboard Headphones jack (card 0). To use a USB card,
+  plug it in and `wpctl set-default <id>` — no app changes needed.
+- NFC (`nfc-pcsc`, `pcscd`) and the `checkmpd.sh` cron watchdog were part of
+  earlier experiments and are not required by the current architecture.
