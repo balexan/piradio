@@ -29,7 +29,10 @@ async function ctl(cmd) {
 
 // --- Transport control (only when Spotify is the active source) ----------
 piradio.on("resume", (e) => { if (e && e.source === "spotify") ctl("play"); });
-piradio.on("pause", (e) => { if (!e || e.source === "spotify") ctl("pause"); });
+// `observed` pauses come from refresh() reflecting Soloist's own state back into
+// the UI — never echo them to `ctl pause`, or a transient non-playing status at
+// a track boundary would latch the auto-advance into a real pause.
+piradio.on("pause", (e) => { if (e && e.observed) return; if (!e || e.source === "spotify") ctl("pause"); });
 piradio.on("next", () => { if (state.type === "spotify") ctl("next"); });
 piradio.on("prev", () => { if (state.type === "spotify") ctl("prev"); });
 piradio.on("stopothers", (target) => { if (target !== "spotify") ctl("pause"); });
@@ -65,14 +68,14 @@ async function refresh() {
     if (!d || d.type !== "playback_state") return;
     // Another device took over Spotify playback: release our source.
     if (d.is_active === false) {
-        if (state.type === "spotify" && !state.paused) piradio.emit("pause", { source: "spotify" });
+        if (state.type === "spotify" && !state.paused) piradio.emit("pause", { source: "spotify", observed: true });
         return;
     }
     if (d.status === "playing") {
         if (state.type !== "spotify" || state.paused) piradio.emit("play", { type: "spotify" });
         piradio.emit("metadata", metaFrom(d));
     } else if (state.type === "spotify" && !state.paused) {
-        piradio.emit("pause", { source: "spotify" });
+        piradio.emit("pause", { source: "spotify", observed: true });
     }
 }
 

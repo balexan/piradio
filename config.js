@@ -32,4 +32,10 @@ export const config = {
     // the `soloist ctl` CLI; state/metadata from `soloist ctl now --json`;
     // events streamed by `soloist ctl trace`.
     soloistBin: process.env.PIRADIO_SOLOIST || "/usr/local/bin/soloist",
+
+    // Bluetooth A2DP source. The paired phone's AVRCP player is bridged to
+    // MPRIS by mpris-proxy (bluez) and driven via playerctl (see bluetooth.js).
+    playerctlBin: process.env.PIRADIO_PLAYERCTL || "playerctl",
+    // Restrict to one MPRIS player name (playerctl -p). Empty = active player.
+    btPlayer: process.env.PIRADIO_BT_PLAYER || "",
 };

@@ -3,7 +3,7 @@ import EventEmitter from 'node:events';
 // Shared application state, broadcast to clients on every change.
 export let state = {
     paused: true,
-    type: "radio",          // active source: 'radio' | 'file' | 'airplay' | 'spotify'
+    type: "radio",          // active source: 'radio' | 'file' | 'airplay' | 'spotify' | 'bluetooth'
     station: -1,
     volume: 20,             // PipeWire master volume, 0-100
     muted: false,
@@ -14,7 +14,7 @@ export let state = {
     errors: ["Errors:"],
 };
 
-const SOURCES = ["radio", "file", "airplay", "spotify"];
+const SOURCES = ["radio", "file", "airplay", "spotify", "bluetooth"];
 
 class piRadioClass extends EventEmitter {
     constructor() {
@@ -29,6 +29,7 @@ class piRadioClass extends EventEmitter {
             await import("./tango.js");
             await import("./spotify.js");
             await import("./airplay.js");
+            await import("./bluetooth.js");
             await import("./zigbee.js");
         }
         importThem();

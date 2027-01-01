@@ -1,9 +1,9 @@
 # PiRadio — Raspberry Pi reconstruction guide
 
 How to rebuild the PiRadio box from a blank SD card. The audio stack is
-**PipeWire + WirePlumber** with three players (MPD / Shairport Sync / Soloist)
-feeding one sink, controlled by a Node.js app. For the detailed rationale,
-file-by-file changes and revert steps see [DEPLOY.md](DEPLOY.md).
+**PipeWire + WirePlumber** with four players (MPD / Shairport Sync / Soloist /
+Bluetooth) feeding one sink, controlled by a Node.js app. For the detailed
+rationale, file-by-file changes and revert steps see [DEPLOY.md](DEPLOY.md).
 
 Architecture overview:
 
@@ -11,7 +11,7 @@ Architecture overview:
  IKEA remote ─┐                         ┌─ MPD ............ internet radio
  Web UI :80 ──┤  PiRadio (Node, user pi)├─ Shairport Sync . AirPlay 2
               │  source switch · volume  ├─ Soloist ....... Spotify Connect
-              │  · amp policy · metadata │
+              │  · amp policy · metadata │├─ Bluetooth ..... A2DP phone (AVRCP)
               └──────────┬───────────────┘
             wpctl volume │ MQTT amp              all players →
                          ▼                       PipeWire sink → Headphones (card 0)
@@ -148,6 +148,31 @@ systemctl --user enable --now soloist
 ```
 Then pick **PiRadio** in the Spotify app to log it in.
 
+### Bluetooth (A2DP phone) — set up by setup-pi.sh
+
+`setup-pi.sh` (step 10) installs `bluez` + `playerctl`, advertises the Pi as an
+audio device named **PiRadio**, powers the controller on at boot, and runs
+`mpris-proxy` as a `--user` service (bridges the phone's AVRCP player to MPRIS,
+which `bluetooth.js` drives via `playerctl`). Audio arrives over A2DP into
+PipeWire (via the already-installed `libspa-0.2-bluetooth`).
+
+Pairing is **manual** (no auto-accept) — approve each phone yourself:
+
+```bash
+bluetoothctl
+  power on
+  agent on
+  default-agent
+  discoverable on
+  pairable on
+  # on the phone, pick "PiRadio" and confirm the passkey, then:
+  trust <phone-MAC>     # optional: let it reconnect on its own
+  discoverable off
+```
+
+Playing on the paired phone makes Bluetooth the active source (metadata +
+play/pause/skip from the UI and IKEA remote, over AVRCP).
+
 ## 5. Audio stack + services — run the setup script
 
 This installs PipeWire/WirePlumber, enables the `pi` user session at boot,
@@ -178,14 +203,14 @@ Path is configurable via `PIRADIO_MUSIC_DIR` (see `config.js`).
 ```bash
 wpctl status                                   # PipeWire up, default sink = Headphones
 systemctl status piradio mpd shairport-sync nqptp  # active; piradio/mpd/shairport as user pi
-systemctl --user status pipewire wireplumber soloist
+systemctl --user status pipewire wireplumber soloist mpris-proxy
 sudo reboot                                    # everything must come back automatically
 ```
 
-Then test, independently: the three radio presets, AirPlay, and Spotify;
-source switching (starting one pauses the others); master volume from the web
-slider and the IKEA remote; and the amplifier turning on with playback and off
-after the idle timeout.
+Then test, independently: the three radio presets, AirPlay, Spotify, and
+Bluetooth; source switching (starting one pauses the others); master volume
+from the web slider and the IKEA remote; and the amplifier turning on with
+playback and off after the idle timeout.
 
 ---
 

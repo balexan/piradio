@@ -185,7 +185,68 @@ EOF
 echo "wrote soloist user service (after installing the binary + api key:"
 echo "  systemctl --user enable --now soloist )"
 
-say "10. Reload and restart services"
+say "10. Bluetooth A2DP source (BlueZ) + AVRCP->MPRIS proxy for PiRadio"
+# libspa-0.2-bluetooth (step 2) lets PipeWire accept an A2DP source, so a paired
+# phone streams into the same sink as every other player. mpris-proxy (bluez)
+# republishes the phone's AVRCP player on MPRIS; playerctl (used by
+# bluetooth.js) reads metadata and sends play/pause/next/prev back to the phone.
+sudo apt-get install -y bluez playerctl
+# Name shown to phones, and power the controller on at boot.
+sudo bluetoothctl system-alias 'PiRadio' || true
+backup /etc/bluetooth/main.conf
+sudo mkdir -p /etc/bluetooth
+sudo python3 - <<'PY'
+import re, os
+p = "/etc/bluetooth/main.conf"
+s = open(p).read() if os.path.exists(p) else "[General]\n"
+# Advertise as an audio device (speaker) so phones label it sensibly.
+if re.search(r'(?m)^\s*#?\s*Class\s*=', s):
+    s = re.sub(r'(?m)^\s*#?\s*Class\s*=.*$', 'Class = 0x20041C', s, count=1)
+elif re.search(r'(?m)^\[General\]\s*$', s):
+    s = re.sub(r'(?m)^\[General\]\s*$', '[General]\nClass = 0x20041C', s, count=1)
+else:
+    s = "[General]\nClass = 0x20041C\n\n" + s
+# Power the controller on automatically at boot.
+if re.search(r'(?m)^\s*#?\s*AutoEnable\s*=', s):
+    s = re.sub(r'(?m)^\s*#?\s*AutoEnable\s*=.*$', 'AutoEnable=true', s, count=1)
+elif re.search(r'(?m)^\[Policy\]\s*$', s):
+    s = re.sub(r'(?m)^\[Policy\]\s*$', '[Policy]\nAutoEnable=true', s, count=1)
+else:
+    s = s.rstrip() + "\n\n[Policy]\nAutoEnable=true\n"
+open(p, "w").write(s)
+print("bluetooth main.conf: audio class + AutoEnable set")
+PY
+sudo systemctl enable bluetooth
+sudo systemctl restart bluetooth || true
+# mpris-proxy as a pi --user service (needs pi's session + the system bluez).
+cat > "$HOME/.config/systemd/user/mpris-proxy.service" <<EOF
+[Unit]
+Description=Bluetooth AVRCP to MPRIS proxy
+After=bluetooth.service pipewire.service
+Wants=bluetooth.service
+
+[Service]
+ExecStart=$(command -v mpris-proxy || echo /usr/bin/mpris-proxy)
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+EOF
+systemctl --user enable --now mpris-proxy || true
+echo
+echo "Bluetooth pairing is MANUAL (no auto-accept agent). To pair a phone, run:"
+echo "    bluetoothctl"
+echo "      power on"
+echo "      agent on"
+echo "      default-agent"
+echo "      discoverable on"
+echo "      pairable on"
+echo "    # on the phone pick 'PiRadio' and confirm the passkey, then back here:"
+echo "      trust <phone-MAC>     # optional: let it reconnect on its own"
+echo "      discoverable off"
+
+say "11. Reload and restart services"
 sudo systemctl daemon-reload
 sudo systemctl enable piradio.service
 sudo systemctl restart mpd.socket mpd.service || sudo systemctl restart mpd.service
@@ -193,5 +254,5 @@ sudo systemctl restart shairport-sync.service
 sudo systemctl restart piradio.service
 
 say "DONE. Backups in: $BACKUP"
-echo "Verify with:  wpctl status ; systemctl status piradio mpd shairport-sync"
+echo "Verify with:  wpctl status ; systemctl status piradio mpd shairport-sync ; systemctl --user status mpris-proxy"
 echo "Reboot test:  sudo reboot   then re-check all services are active."
